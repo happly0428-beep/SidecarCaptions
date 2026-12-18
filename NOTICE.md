@@ -1,5 +1,7 @@
 # 来源、贡献和授权边界
 
+**简体中文** | [English](NOTICE.en.md) · [返回项目首页](README.md)
+
 SidecarCaptions 是独立社区项目，与 Rockstar Games、Take-Two、Veyra、DualCaption 和 LarpCity 没有官方从属关系。以下列出直接使用的组件及项目中的具体用途。
 
 ## 随仓库分发
