@@ -1,0 +1,12 @@
+/runtime/
+/dual/local/
+/config.local.json
+/zoom.txt
+__pycache__/
+*.log
+*.sqlite*
+*.db*
+*.exe
+*.dll
+*.zip
+*.pyc
