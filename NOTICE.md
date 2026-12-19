@@ -8,7 +8,7 @@ SidecarCaptions 是独立社区项目，与 Rockstar Games、Take-Two、Veyra、
 
 | 来源 | 使用方式与许可 |
 | --- | --- |
-| [ttk19-ctrl/DualCaption 1.9.1](https://github.com/ttk19-ctrl/DualCaption/tree/032f9768bf7f84b93e473949938644caa2da6b38) | Copyright (c) 2026 DualCaption contributors. [MIT 许可全文](dual/LICENSE)。从该提交原样保留 CaptionReader.cs、catalog.py、dialogue.py、engine.py、game_text.py、loopback.py、story_reader.py、windows_game.py。用于窗口识别、文字识别、自检、索引及双语匹配。未复制完整上游应用。 |
+| [ttk19-ctrl/DualCaption 1.9.1](https://github.com/ttk19-ctrl/DualCaption/tree/032f9768bf7f84b93e473949938644caa2da6b38) | Copyright (c) 2026 DualCaption contributors. [MIT 许可全文](dual/LICENSE)。基于该提交。CaptionReader.cs 增加低分辨率小字笔画边缘处理，story_reader.py 增加中英双向校验。两处改动同样采用 MIT 许可。catalog.py、dialogue.py、engine.py、game_text.py、loopback.py、windows_game.py 沿用上游。用于窗口识别、文字识别、自检、索引及双语匹配。未复制完整上游应用。 |
 | SidecarCaptions contributors | [GPL-3.0-only](LICENSE)。新增副屏窗口、上下布局及绘制、音频设备检测、事件分区、歌词动画、对白缓冲与上下文预览、配置入口、索引调用和测试。项目图标与演示图由本项目生成，演示文字为示例。使用 OpenAI Codex 辅助开发和测试。 |
 
 ## 本地调用，不随仓库分发

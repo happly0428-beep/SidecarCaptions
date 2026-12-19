@@ -26,65 +26,78 @@ def clean_zh(text):
 
 
 def follow_story(stopped):
-    # DualCaption 1.9.1, MIT, https://github.com/ttk19-ctrl/DualCaption
-    sys.path.insert(0, str(Path(__file__).resolve().parent / "dual"))
-    try:
-        cfg = json.loads(Path(__file__).with_name("config.local.json").read_text("utf-8-sig"))
-        games = [Path(p) for p in cfg.get("players", [])]
-        if not games:
-            notify(story_state="未启用")
+    while not stopped.is_set():
+        try:
+            read_story(stopped)
             return
-        import engine
-        import game_text
-        import windows_game
-        from story_reader import Story
+        except Exception as exc:
+            notify(story_state=f"剧情暂停 · {exc} · 15 秒后重试")
+            stopped.wait(15)
 
-        if "z" not in engine.probe():
-            raise RuntimeError("缺少 Windows 简体中文 OCR")
-        library = engine.LOCAL / "library"
-        cached = game_text._cached(library, [region[2] for region in game_text.REGIONS])
-        if not cached:
-            raise RuntimeError("双语索引校验失败")
-        database = cached[0]
+
+def read_story(stopped):
+    # DualCaption 1.9.1, MIT, https://github.com/ttk19-ctrl/DualCaption
+    dual = str(Path(__file__).resolve().parent / "dual")
+    if dual not in sys.path:
+        sys.path.insert(0, dual)
+    config = json.loads(Path(__file__).with_name("config.local.json").read_text("utf-8-sig"))
+    games = [Path(p) for p in config.get("players", [])]
+    if not games:
+        notify(story_state="未启用")
+        return
+    import engine
+    import game_text
+    import windows_game
+    from story_reader import Story
+
+    if "z" not in engine.probe():
+        raise RuntimeError("缺少 Windows 简体中文 OCR")
+    library = engine.LOCAL / "library"
+    cached = game_text._cached(library, [region[2] for region in game_text.REGIONS])
+    if not cached:
+        raise RuntimeError("双语索引校验失败")
+    database = cached[0]
+    while not stopped.is_set():
+        notify(story_state="等待游戏")
+        target = None
         while not stopped.is_set():
-            notify(story_state="等待游戏")
-            target = None
-            while not stopped.is_set():
-                found = next((match for game in games if game.is_file()
-                              and (match := windows_game.running(game))), None)
-                if found:
-                    target = windows_game.Target(*found)
-                    break
-                stopped.wait(2)
-            if not target:
-                return
-            reader = None
-            try:
-                reader = Story(target.pid, database=database, reader=engine.READER)
-                reader.set_mode("z", "auto")
-                previous = None
-                state = None
-                while target.alive() and not stopped.is_set():
-                    if reader.error:
-                        raise RuntimeError(reader.status)
-                    active = bool(windows_game.foreground_rect(target.pid))
-                    label = "识别中" if active else "等待游戏前台"
-                    if state != label:
-                        notify(story_state=label)
-                        state = label
-                    cue = reader.current() if active else None
-                    pair = (clean_zh(cue[4]), cue[0]) if cue else ("", "")
-                    if pair != previous:
-                        notify(kind="story", zh=pair[0], en=pair[1])
-                        previous = pair
-                    stopped.wait(0.08 if active else 0.45)
-            finally:
-                target.close()
-                notify(kind="story", zh="", en="")
-                if reader:
-                    reader.close()
-    except Exception as exc:
-        notify(story_state=f"剧情暂停 · {exc}")
+            found = next((match for game in games if game.is_file()
+                          and (match := windows_game.running(game))), None)
+            if found:
+                target = windows_game.Target(*found)
+                break
+            stopped.wait(2)
+        if not target:
+            return
+        reader = None
+        try:
+            reader = Story(target.pid, database=database, reader=engine.READER)
+            reader.set_mode("z", "auto")
+            previous = None
+            state = None
+            while target.alive() and not stopped.is_set():
+                if reader.error:
+                    raise RuntimeError(reader.status)
+                active = bool(windows_game.foreground_rect(target.pid))
+                label = "识别中" if active else "等待游戏前台"
+                if state != label:
+                    notify(story_state=label)
+                    state = label
+                cue = reader.current() if active else None
+                pair = (clean_zh(cue[4]).strip(), cue[0]) if cue else ("", "")
+                if pair != previous:
+                    turns = []
+                    if cue and all(t.count("\n")==1 for t in pair):
+                        turns = [dict(zh=z.strip(), en=e.strip()) for z,e in zip(pair[0].splitlines(),pair[1].splitlines())]
+                    notify(kind="story", zh=pair[0], en=pair[1], turns=turns)
+                    previous = pair
+                stopped.wait(0.08 if active else 0.45)
+        finally:
+            target.close()
+            notify(kind="story", zh="", en="")
+            if reader:
+                reader.close()
+
 
 
 @lru_cache(maxsize=192)

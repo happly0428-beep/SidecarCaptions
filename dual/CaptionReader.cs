@@ -536,6 +536,24 @@ class CaptionReader : IDisposable {
         }
         return false;
     }
+
+    // SidecarCaptions: preserve the anti-aliased edges of small glyphs.
+    // Restrict sampling to neutral strokes adjacent to a detected white core.
+    unsafe void RestoreEdges(byte[] pixels,int x,int y,int cw,int ch,int scale,int pad,int ow) {
+        var bits=crop.LockBits(new Rectangle(0,0,w,h),ImageLockMode.ReadOnly,PixelFormat.Format32bppRgb);
+        try {
+            for(int j=0;j<ch;j++) for(int i=0;i<cw;i++) {
+                int a=x+i,b=y+j,k=b*w+a;
+                if(a<=0 || b<=0 || a>=w-1 || b>=h-1 || mask[k]!=0)continue;
+                if((mask[k-1]|mask[k+1]|mask[k-w]|mask[k+w])==0)continue;
+                byte* p=(byte*)bits.Scan0+b*bits.Stride+a*4;
+                int g=p[1];
+                if(g<60 || g>200 || Math.Abs(g-p[2])>25 || Math.Abs(g-p[0])>25)continue;
+                int at=(16+j*scale)*ow+pad+i*scale;
+                for(int u=0;u<scale;u++)for(int v=0;v<scale;v++)pixels[at+u*ow+v]=(byte)(255-g);
+            }
+        }finally{crop.UnlockBits(bits);}
+    }
     string RetryShort(byte[] pixels,int ow,int oh,int pitch,int limit,int glyph,bool boxed) {
         byte[] ink=(byte[])pixels.Clone();
         for(int j=1;j<oh-1;j++)for(int i=1;i<ow-1;i++) {
@@ -658,6 +676,13 @@ class CaptionReader : IDisposable {
             int row=(j+16)*ow+padX;
             for(int i=0;i<cw*scale;i++)pixels[row+i]=(byte)(255-mask[original+i/scale]);
             if(pitch>0) {
+                Buffer.BlockCopy(pixels,row,pixels,row+pitch,cw*scale);
+                Buffer.BlockCopy(pixels,row,pixels,row+2*pitch,cw*scale);
+            }
+        }
+        if(mode=='z' && height<=1200) {
+            RestoreEdges(pixels,x,y,cw,ch,scale,padX,ow);
+            if(pitch>0)for(int row=16*ow+padX;row<(16+ch*scale)*ow;row+=ow) {
                 Buffer.BlockCopy(pixels,row,pixels,row+pitch,cw*scale);
                 Buffer.BlockCopy(pixels,row,pixels,row+2*pitch,cw*scale);
             }

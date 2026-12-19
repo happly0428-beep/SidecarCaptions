@@ -6,7 +6,7 @@ SidecarCaptions is an independent community project with no official ties to Roc
 
 ## Included in this repository
 
-- [ttk19-ctrl/DualCaption 1.9.1](https://github.com/ttk19-ctrl/DualCaption/tree/032f9768bf7f84b93e473949938644caa2da6b38) — Copyright (c) 2026 DualCaption contributors. [Full MIT license](dual/LICENSE). The following files are unchanged from the linked commit and provide window detection, OCR, self-checks, indexing and bilingual matching. The full upstream application is not bundled.
+- [ttk19-ctrl/DualCaption 1.9.1](https://github.com/ttk19-ctrl/DualCaption/tree/032f9768bf7f84b93e473949938644caa2da6b38) — Copyright (c) 2026 DualCaption contributors. [Full MIT license](dual/LICENSE). The following files provide window detection, OCR, self-checks, indexing and bilingual matching. SidecarCaptions adapted CaptionReader.cs to preserve edges on small glyphs and story_reader.py to verify Chinese and English matches in both directions. These edits retain the MIT license. The other listed files are unchanged. The full upstream application is not bundled.
   - `CaptionReader.cs`, `catalog.py`, `dialogue.py`, `engine.py`
   - `game_text.py`, `loopback.py`, `story_reader.py`, `windows_game.py`
 - SidecarCaptions contributors — [GPL-3.0-only](LICENSE). This project adds the second-screen window and layout, audio device detection, event routing, lyric animation, dialogue buffering, context previews, setup, index integration and tests. The project icon and preview were created for this project. The preview uses fictional text. OpenAI Codex assisted with development and testing.

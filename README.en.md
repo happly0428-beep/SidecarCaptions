@@ -38,7 +38,21 @@ Click the caption window before using these shortcuts.
 | + / − / 0 | Increase, decrease or reset text size |
 | R | Reconnect the playback device |
 | H | Show or hide the status bar |
-| Esc | Leave full screen, then press again to close |
+| D | Focus on story dialogue while it is present, then bring back the other channels |
+| F1 / F2 / F3 | Status, recent captions, progress and performance |
+| C / F8 | High contrast, performance bar |
+| Ctrl + R / right-click | Restart recognition, open the menu with diagnostics |
+| Esc | Return to captions, leave full screen, then quit |
+
+### Updating from an earlier version
+
+Close the caption window and update the source files. Keep your local resources and configuration. **Run Setup.cmd again** and select the same story folder to rebuild the updated OCR helper. Audio-only users can skip story setup. Run Start.cmd to launch or double-click 一键自检.cmd for diagnostics.
+
+The updated reader preserves small strokes and checks uncertain matches twice. Chinese text is restored from the index only when the English and Chinese entries agree in both directions. When possible, each speaker gets a bilingual pair. Story dialogue gets more room by default. F2 keeps up to 80 recent captions in memory until exit and skips predicted lines.
+
+### Optional local status
+
+F3 compares up to three installations. FPS and VRAM readings come from local logs and can lag. Progress reflects completed writes on supported layouts. The tool cannot force a save. **Automatic backup is off by default in this repository.** Enable it in the right-click menu to copy stable saves and storage folders into 私人备份. Press B to open it. Each installation retains up to 30 verified snapshots. The tool has no restore, overwrite or synchronization feature for game saves. Do not share backups, preferences.json or local configuration.
 
 ## Recognition and privacy
 

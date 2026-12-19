@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 import windows_game as win
-from dialogue import Lookup,norm,TAG,card,english_rows,foreign_turn
+from dialogue import Lookup,norm,TAG,card,english_rows,foreign_turn,SPEAKER,distance
 
 BASE=Path(__file__).resolve().parent
 
@@ -30,6 +30,26 @@ def speaker_space(y,bottom,position):
             and 215<=start-end<=360):
         return end/10000,start/10000
     return ()
+
+# SidecarCaptions adaptation. Repair a noisy Chinese line only when the
+# indexed English and Chinese resolve to each other without ambiguity.
+def verified_source(lookup,source,dest):
+    if not source or not dest or TAG.search(source) or foreign_turn(source) or card(source):
+        return ''
+    rows=source.splitlines()
+    if '\n' in dest:
+        if len(rows)!=2 or dest.count('\n')!=1:return ''
+        pair=[verified_source(lookup,a,b) for a,b in zip(rows,dest.splitlines())]
+        return '\n'.join(pair) if all(pair) else ''
+    rev=lookup.find('e'+norm(dest))
+    if not rev or rev[1]!=1:return ''
+    clean=rev[0]
+    key=norm(clean)
+    if not key or lookup.find('z'+key)!=(dest,1.):return ''
+    observed=norm(SPEAKER.sub('',source,count=1))
+    if observed==key:return source
+    if len(key)<6 or distance(key,observed)>min(3,max(1,len(key)//5)):return ''
+    return clean
 
 def parse_reply(row,lookup):
     if row in (b'away', b'empty'):return None
@@ -101,7 +121,8 @@ def parse_reply(row,lookup):
             if lookup.match(line,lang)==(pair[i],1.):
                 partner=pair[1-i]
                 break
-    return dest,y/10000,lang,rank,bottom/10000,source if rank==1 else '',partner,center,bar,two_slots and lang=='z',slot
+    shown=source if rank==1 else (verified_source(lookup,source,dest) if lang=='z' else '')
+    return dest,y/10000,lang,rank,bottom/10000,shown,partner,center,bar,two_slots and lang=='z',slot
 
 def retry_short(row,lookup,exchange):
     """One exact alternative from the existing crop, never a second frame."""

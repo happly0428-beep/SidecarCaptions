@@ -17,13 +17,34 @@ foreach ($lane in 'story','npc') {
 }
 $script:mediaSpace = 0.0
 $script:mediaUntil = 0L
+$script:focusStory = $false
+$script:storySpace = 0.0
+$script:otherSpace = 0.0
 $opacity = 1.0
+
+function Get-TextKey($text) {
+    return ([string]$text -replace '^[^：:\r\n]{1,10}[：:]','' -replace '[^\p{L}\p{N}]','').ToLowerInvariant()
+}
+function Test-SameLine($a,$b) {
+    if (!$a -or !$b) { return $false }
+    foreach ($lang in 'en','zh') {
+        $key = Get-TextKey $a.$lang
+        if (!$key) { continue }
+        foreach ($line in ([string]$b.$lang -split "\n")) {
+            if ($key -eq (Get-TextKey $line)) { return $true }
+        }
+    }
+    return $false
+}
 
 function Queue-Dialogue($lane,$rows,$now) {
     $v = $script:voices[$lane]
     if (!$rows.Count) {
         $v.pending = ''
-        if (!$v.clear) { $v.clear = $now + $(if ($lane -eq 'story') { 1900 } else { 2300 }) }
+        if (!$v.clear) {
+            $hold = if ($lane -eq 'story') { [Math]::Clamp(1600+([string]$script:story.en).Length*18,1900,3700) } else { 2300 }
+            $v.clear = $now + $hold
+        }
         return
     }
     $v.clear = 0L
@@ -40,7 +61,7 @@ function Queue-Dialogue($lane,$rows,$now) {
         }
         return
     }
-    if ($key -ne $v.pending) { $v.due = $now + 115 }
+    if ($key -ne $v.pending) { $v.due = $now + $(if ($lane -eq 'story') { 55 } else { 115 }) }
     $v.pending = $key
     $v.rows = $rows
     $timer.Interval = 30
@@ -68,7 +89,9 @@ function Step-Media($now) {
             $v.previous = $null
             if ($v.key -and $v.level -gt 0) {
                 if ($lane -eq 'story') {
-                    $v.previous = $script:story
+                    if (!(Test-SameLine $script:story $v.rows[0]) -and !(Test-SameLine $v.rows[0] $script:story)) {
+                        $v.previous = $script:story
+                    }
                 } elseif ($script:dialogue.Count -eq 1 -and $v.rows.Count -eq 1) {
                     $prior = $script:dialogue[0]
                     $nextLine = $v.rows[0]
@@ -80,6 +103,10 @@ function Step-Media($now) {
             }
             if ($lane -eq 'story') { $script:story = $v.rows[0] }
             else { $script:dialogue = $v.rows }
+            foreach ($spoken in $v.rows) {
+                if ($lane -eq 'story') { Remember-Caption '剧情' $spoken }
+                else { Remember-Caption '路人' $spoken }
+            }
             $v.key = $v.pending
             $v.pending = ''
             $moving = $true
@@ -95,6 +122,19 @@ function Step-Media($now) {
             }
         } elseif ($v.key) { $v.level = [Math]::Min(1.0,$old+$delta*2) }
         if ($old -ne $v.level -or $v.pending) { $moving = $true }
+    }
+    $solo = $script:story -and $script:focusStory
+    $streetRows = @($script:dialogue | Where-Object { !(Test-SameLine $_ $script:story) })
+    $other = !$solo -and ($script:reports.Count -or $streetRows.Count)
+    $media = !$solo -and $script:mediaSpace
+    $target = if (!$script:story) { 0.0 } elseif ($other -and $media) { .45 } elseif ($other) { .62 } elseif ($media) { .60 } else { 1.0 }
+    $rest = if (!$other) { 0.0 } elseif ($media) { if ($script:story) { .27 } else { .44 } } else { 1.0-$target }
+    foreach ($slot in 'storySpace','otherSpace') {
+        $old = if ($slot -eq 'storySpace') { $script:storySpace } else { $script:otherSpace }
+        $goal = if ($slot -eq 'storySpace') { $target } else { $rest }
+        $next = if (!$old -or !$goal) { $goal } else { $old+[Math]::Clamp([double]($goal-$old),-$delta,$delta) }
+        if ($next -ne $old) { $moving = $true }
+        if ($slot -eq 'storySpace') { $script:storySpace=$next } else { $script:otherSpace=$next }
     }
     $scroll = $script:scrolling
     $script:scrolling = $scroll -and ($now-$script:scrollStart -lt 360)
@@ -135,6 +175,7 @@ function Update-SubtitleView($message) {
             Queue-Dialogue npc @($message.npc | Where-Object { $_ }) $now
             $incoming = @($message.radio | Where-Object { $_ })
             if ($incoming.Count) {
+                foreach ($part in $incoming) { Remember-Caption '电台' $part }
                 $script:broadcast = $incoming
                 $script:clearRadioAt = 0
             } elseif (!$script:clearRadioAt -and $script:broadcast.Count) {
@@ -162,6 +203,7 @@ function Update-SubtitleView($message) {
             }
             $entry = [pscustomobject]@{line=$line;data=$message;at=$now;time=(Get-Date -Format 'HH:mm:ss')}
             $script:reports = @(@($entry) + $script:reports | Select-Object -First 3)
+            Remember-Caption '警情' $message
         }
     }
     $caption.Invalidate()
@@ -222,8 +264,9 @@ function Draw-Region($kind,$left,$top,$w,$h) {
         $opacity = 1.0
         if ($kind -in 'story','npc') {
             $opacity = if ($script:failed) { 1.0 } else { $script:voices[$kind].level }
-            $scale = [Math]::Min(1.5,[Math]::Min($w/1130.0,$h/300.0))
+            $scale = [Math]::Min(1.5,[Math]::Min($w/1130.0,$h/265.0))
         }
+        if ($kind -in 'police','media') { $scale = [Math]::Min(1.35,[Math]::Min($w/1080.0,[Math]::Max(.59,$h/395.0))) }
         if ($kind -eq 'police') {
             if ($area -lt 145) {
                 $entry = $script:reports[0]
@@ -322,8 +365,9 @@ function Draw-Region($kind,$left,$top,$w,$h) {
             $label,$accent = if ($kind -eq 'story') { '剧情对白','#74EBD8' } else { '街头对白','#C7B6FF' }
             $items = @(if ($kind -eq 'story') { $script:story } else { $street })
             $voice = $script:voices[$kind]
+            if ($kind -eq 'story' -and $items[0].turns.Count -eq 2) { $items = @($items[0].turns) }
             if ($kind -eq 'npc' -and $items[0].predicted) { $label = '对白推测' }
-            $topPad = if ($h -gt 480) { $h*.18 } else { 0 }
+            $topPad = [Math]::Max(0.0,($h-425)*.29)
             $head = [Math]::Min($h*.21,58.0*$scale)
             $center = $w*.5
             $gap = [Math]::Max(44.0,78*$scale)
@@ -334,10 +378,10 @@ function Draw-Region($kind,$left,$top,$w,$h) {
             Draw-LineBox $label $margin $topPad $contentWidth $head 25 $accent $true
             $body = ($h-2*$topPad-$head)*.95
             $startY = $topPad+$head
-            if ($items.Count -eq 1 -and $body -ge 135) {
+            if ($items.Count -eq 1 -and $body -ge 152) {
                 $past = $voice.previous
                 $future = $items[0].upcoming
-                $side = $body*.235
+                $side = $body*.205
                 if ($past) {
                     Draw-Context $past $startY $side
                 }
@@ -368,29 +412,36 @@ $caption.Add_Paint({
     $wash.InterpolationColors = $blend
     $g.FillRectangle($wash,$panel.ClientRectangle)
     $wash.Dispose()
+    if ($script:highContrast) { $g.Clear([Drawing.Color]::FromArgb(6,10,18)) }
     $fmt = [Drawing.StringFormat]::new()
     $fmt.LineAlignment = 'Center'
     $fmt.Trimming = 'EllipsisCharacter'
     $now = [Environment]::TickCount64
-    $street = @($script:dialogue | Where-Object {
-        !$script:story -or !(($_.en -and $_.en -eq $script:story.en) -or ($_.zh -and $_.zh -eq $script:story.zh))
-    })
-    # The radio never moves when a voice enters or leaves.
-    $mediaHeight = $h*.61
-    if ($script:musicLevel -or $script:radioLevel) {
+    $live = $script:story -or $script:dialogue.Count -or $script:reports.Count -or $script:musicLevel -or $script:radioLevel
+    if ($live) { $script:lastContent = $now }
+    if ($script:page -or (!$script:activeBranch -and !$live -and ($now-$script:lastContent) -gt 12000)) {
+        try { Draw-Panel $script:page } finally { $fmt.Dispose() }
+        return
+    }
+    $street = @($script:dialogue | Where-Object { !(Test-SameLine $_ $script:story) })
+    $solo = $script:story -and $script:focusStory
+    $storyHeight = $h*$script:storySpace
+    $secondary = [Math]::Min($h-$storyHeight,$h*$script:otherSpace)
+    $mediaHeight = $h-$storyHeight-$secondary
+    if (!$solo -and $mediaHeight -gt 35 -and ($script:musicLevel -or $script:radioLevel)) {
         Draw-Region media 0 0 $w $mediaHeight
     }
     $lanes = @(
         if ($script:reports.Count) { 'police' }
         if ($street.Count) { 'npc' }
-        if ($script:story) { 'story' }
     )
-    if ($lanes.Count) {
-        $start = $mediaHeight*$script:mediaSpace
-        $height = ($h-$start)/$lanes.Count
+    if (!$solo -and $lanes.Count -and $secondary -gt 1) {
+        $start = $mediaHeight
+        $height = $secondary/$lanes.Count
         for ($i=0; $i -lt $lanes.Count; $i++) {
             Draw-Region $lanes[$i] 0 ($start+$i*$height) $w $height
         }
     }
+    if ($script:story -and $storyHeight -gt 1) { Draw-Region story 0 ($h-$storyHeight) $w $storyHeight }
     $fmt.Dispose()
 })

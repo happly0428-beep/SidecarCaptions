@@ -2,6 +2,12 @@
 /dual/local/
 /config.local.json
 /zoom.txt
+/preferences.json*
+/私人备份/
+/rollback/
+/checks/
+/installations.json
+*.part
 __pycache__/
 *.log
 *.sqlite*

@@ -1,11 +1,14 @@
 param([switch]$Test)
 $ErrorActionPreference = 'Stop'
-$config = Get-Content -LiteralPath "$PSScriptRoot/config.local.json" -Raw | ConvertFrom-Json
-if (!(Test-Path -LiteralPath (Join-Path $config.gameSub 'runtime/python.exe'))) { throw '请重新运行 Setup.cmd 配置 GameSub。' }
 if (!$Test) {
     $created = $false
     $instance = [Threading.Mutex]::new($false, 'LocalSidecarCaptions.Subtitles', [ref]$created)
-    if (!$created) { $instance.Dispose(); return }
+    if (!$created) {
+        $instance.Dispose()
+        $old = Get-Process pwsh -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID -and $_.MainWindowTitle -like 'SidecarCaptions  |*' } | Select-Object -First 1
+        if ($old) { (New-Object -ComObject WScript.Shell).AppActivate($old.Id) | Out-Null }
+        return
+    }
 }
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -15,6 +18,7 @@ $screen = [System.Windows.Forms.Screen]::AllScreens | Where-Object { !$_.Primary
 $singleScreen = !$screen
 if ($singleScreen) { $screen = [System.Windows.Forms.Screen]::PrimaryScreen }
 $form = [System.Windows.Forms.Form]::new()
+$form.MinimumSize = [Drawing.Size]::new(740,510)
 if (Test-Path "$PSScriptRoot/subtitles.ico") {
     $form.Icon = [Drawing.Icon]::new("$PSScriptRoot/subtitles.ico")
 }
@@ -46,25 +50,8 @@ function Switch-FullScreen {
         $form.Bounds = $target.Bounds
     }
 }
-$form.Add_KeyDown({
-    $key = $_.KeyCode.ToString()
-    switch ($key) {
-        'Escape' {
-            if ($form.FormBorderStyle -eq 'None') { Switch-FullScreen } else { $form.Close() }
-        }
-        'F11' { Switch-FullScreen }
-        'H' { $status.Visible = !$status.Visible }
-        'R' { Request-AudioRefresh }
-        'L' { $script:language = ($script:language + 1) % 3 }
-        { $_ -in 'Oemplus','Add','OemMinus','Subtract','D0','NumPad0' } {
-            $step = if ($_ -in 'Add','Oemplus') { 10 } else { -10 }
-            $script:zoom = if ($_ -in 'D0','NumPad0') { 100 } else { [Math]::Clamp(($script:zoom+$step),70,160) }
-            Set-Content -LiteralPath $zoomFile -Value $script:zoom -ErrorAction SilentlyContinue
-        }
-    }
-    $caption.Invalidate()
-})
 $caption = [Windows.Forms.PictureBox]::new()
+. "$PSScriptRoot/panels.ps1"
 $caption.Dock = 'Fill'
 $caption.Add_DoubleClick({ Switch-FullScreen })
 $caption.Add_Resize({ $caption.Invalidate() })
@@ -76,45 +63,137 @@ $status.TextAlign = 'MiddleCenter'
 $status.ForeColor = [Drawing.Color]::LightSteelBlue
 $status.Font = [Drawing.Font]::new('Microsoft YaHei UI',10)
 $status.Text = '正在载入简中字幕库…   ·   Esc 退出'
+. "$PSScriptRoot/performance.ps1"
+$frameBar = [Windows.Forms.Label]::new()
+$frameBar.Dock = 'Bottom'
+$frameBar.Height = 40
+$frameBar.TextAlign = 'MiddleCenter'
+$frameBar.ForeColor = [Drawing.Color]::Aquamarine
+$frameBar.Font = [Drawing.Font]::new('Microsoft YaHei UI',12,[Drawing.FontStyle]::Bold)
+$frameBar.Text = '等待游戏'
+$script:nextFrameRead = 0L
 $form.Controls.Add($caption)
+$form.Controls.Add($frameBar)
 $form.Controls.Add($status)
 $script:storyState = "加载中"
 $timer = [Windows.Forms.Timer]::new()
 $timer.Interval = 100
-$process = [Diagnostics.Process]::new()
-$process.StartInfo.WorkingDirectory = $config.gameSub
-$process.StartInfo.FileName = Join-Path $process.StartInfo.WorkingDirectory 'runtime\python.exe'
-$process.StartInfo.Arguments = '-B -u "' + (Join-Path $PSScriptRoot 'listen.py') + '"'
-if ($Test) { $process.StartInfo.Arguments += ' --test' }
-$process.StartInfo.UseShellExecute = $false
-$process.StartInfo.CreateNoWindow = $true
-$process.StartInfo.RedirectStandardOutput = $true
-$process.StartInfo.RedirectStandardInput = $true
-$script:endpoint = [PlaybackEndpoint]::Current()
-$script:nextCheck = 0L
-function Request-AudioRefresh {
-    if (!$process.HasExited) {
-        try { $process.StandardInput.WriteLine('reconnect') } catch { return }
-        $status.Text = '正在重新连接播放设备…'
-        $script:song = $null
-        $script:radioLevel = $script:musicLevel = 0.0
-        $script:clearRadioAt = $script:clearSongAt = 0L
-        $script:broadcast = @(); $script:dialogue = @()
-        $script:voices.npc = @{ key=''; pending=''; due=0L; clear=0L; level=0.0; rows=@() }
-        $script:reports = @()
-        $script:details = ''
-        $caption.Invalidate()
-    }
+$config = Get-Content -LiteralPath "$PSScriptRoot/config.local.json" -Raw | ConvertFrom-Json
+if (!(Test-Path -LiteralPath (Join-Path $config.gameSub 'runtime/python.exe'))) { throw '请重新运行 Setup.cmd 配置 GameSub。' }
+$games = [ordered]@{}
+foreach ($file in $config.players) {
+    $folder = [IO.FileInfo]::new($file).Directory.Parent
+    $games["$($games.Count+1) · $($folder.Name)"] = $folder.FullName
 }
-$script:device = ''
-$script:warning = ''
-$script:failed = $false
-$script:count = 0
+$config | Add-Member -NotePropertyName games -NotePropertyValue ([pscustomobject]$games) -Force
+. "$PSScriptRoot/services.ps1"
+$prefFile = Join-Path $PSScriptRoot 'preferences.json'
+$script:backup = $false
+$script:showFrames = $true
+$script:showStatus = $true
+$script:highContrast = $false
+$script:alwaysFull = $false
+if (Test-Path $prefFile) {
+    try {
+        $prefs = Get-Content $prefFile -Raw | ConvertFrom-Json
+        $script:language = [Math]::Clamp([int]$prefs.language,0,2)
+        $script:backup = $prefs.backup -eq $true
+        $script:showStatus = $prefs.showStatus -ne $false
+        $script:showFrames = $prefs.showFrames -ne $false
+        $script:alwaysFull = $prefs.full -eq $true
+        $script:highContrast = $prefs.contrast -eq $true
+        $script:focusStory = $prefs.focusStory -eq $true
+    } catch {}
+}
+$frameBar.Visible = $script:showFrames
+$status.Visible = $script:showStatus
+function Save-Options {
+    if ($Test) { return }
+    try {
+        $pref = @{language=$script:language; backup=$script:backup; showFrames=$script:showFrames; showStatus=$script:showStatus; full=$script:alwaysFull; contrast=$script:highContrast}
+        $pref.focusStory = $script:focusStory
+        [IO.File]::WriteAllText("$prefFile.tmp",($pref | ConvertTo-Json))
+        [IO.File]::Move("$prefFile.tmp",$prefFile,$true)
+    } catch { $script:warning = '偏好未能保存，请检查目录权限' }
+}
+function Invoke-PanelAction([string]$key) {
+    switch ($key) {
+        Escape {
+            if ($script:page) { Select-Panel '' }
+            elseif ($form.FormBorderStyle -eq 'None') { Switch-FullScreen }
+            else { $form.Close() }
+        }
+        F1 { Select-Panel help }
+        F2 { Select-Panel history }
+        F3 { Select-Panel saves }
+        F8 { $script:showFrames = !$script:showFrames; $frameBar.Visible=$script:showFrames; Save-Options }
+        F11 { Switch-FullScreen }
+        H { $script:showStatus = !$script:showStatus; $status.Visible=$script:showStatus; Save-Options }
+        R { Request-AudioRefresh }
+        Restart { Reset-Listen }
+        L { $script:language = ($script:language+1)%3; Save-Options }
+        C { $script:highContrast = !$script:highContrast; Save-Options }
+        D { $script:focusStory = !$script:focusStory; Save-Options }
+        B {
+            $path = Join-Path $PSScriptRoot '私人备份'
+            if (Test-Path -LiteralPath $path) { Start-Process explorer.exe -ArgumentList ('"'+$path+'"') -WindowStyle Normal }
+        }
+        Manual { Start-Process notepad.exe -ArgumentList ('"'+$PSScriptRoot+'\README.md"') -WindowStyle Normal }
+        Diagnose { Start-Process -FilePath (Join-Path $PSScriptRoot '一键自检.cmd') -WorkingDirectory $PSScriptRoot -WindowStyle Normal }
+        Backup { $script:backup = !$script:backup; Save-Options }
+        AutoFull { $script:alwaysFull = !$script:alwaysFull; Save-Options }
+        Up { Scroll-History 1 }
+        Down { Scroll-History -1 }
+        Home { $script:historyOffset = 0 }
+        Clear { $script:recent = @(); $script:historyOffset = 0 }
+        Quit { $form.Close() }
+        { $_ -in 'Oemplus','Add','OemMinus','Subtract','D0','NumPad0' } {
+            $step = if ($_ -in 'Add','Oemplus') { 10 } else { -10 }
+            $script:zoom = if ($_ -in 'D0','NumPad0') { 100 } else { [Math]::Clamp([int]($script:zoom+$step),70,160) }
+            if (!$Test) { Set-Content -LiteralPath $zoomFile -Value $script:zoom -ErrorAction SilentlyContinue }
+        }
+    }
+    if (!$form.IsDisposed) { $caption.Invalidate() }
+}
+$form.Add_KeyDown({
+    $key = $_.KeyCode.ToString()
+    if ($_.Control -and $key -eq 'R') { $key='Restart' }
+    Invoke-PanelAction $key
+})
+$form.Add_MouseWheel({ if ($_.Delta -gt 0) { Scroll-History 1 } else { Scroll-History -1 } })
+$menu=[Windows.Forms.ContextMenuStrip]::new()
+$menu.Font=[Drawing.Font]::new('Microsoft YaHei UI',10)
+foreach ($pair in @(
+    'F1|使用与自检     F1','F2|对白回看     F2','Clear|清空回看记录','F3|各版本存档与性能     F3','B|打开备份位置     B','Backup|自动备份存档',
+    '-','D|剧情专注模式     D','L|切换语言     L','Add|放大字号     +','Subtract|缩小字号     −','C|深色高对比背景     C',
+    'F8|帧率栏     F8','H|状态栏     H','F11|切换全屏     F11','AutoFull|启动时全屏',
+    '-','R|重新连接音频     R','Restart|重启字幕识别     Ctrl+R','Diagnose|运行一键自检','Manual|打开离线说明书','Quit|退出字幕工具'
+)) {
+    if ($pair -eq '-') { $menu.Items.Add([Windows.Forms.ToolStripSeparator]::new())|Out-Null;continue }
+    $id,$label=$pair.Split('|')
+    $item=$menu.Items.Add($label)
+    $item.Name=$id
+    $item.Add_Click({param($sender,$e) Invoke-PanelAction $sender.Name})
+}
+$menu.Add_Opening({
+    $menu.Items['Backup'].Checked=$script:backup
+    $menu.Items['C'].Checked=$script:highContrast
+    $menu.Items['D'].Checked=$script:focusStory
+    $menu.Items['F8'].Checked=$script:showFrames
+    $menu.Items['H'].Checked=$script:showStatus
+    $menu.Items['AutoFull'].Checked=$script:alwaysFull
+})
+$form.ContextMenuStrip=$menu
+$caption.ContextMenuStrip=$menu
 $timer.Add_Tick({
     $now = [Environment]::TickCount64
+    if (!$Test -and $now -ge $script:nextFrameRead) {
+        $script:nextFrameRead = $now + 2000
+        Update-FrameBar
+    }
     if (!$Test -and $now -ge $script:nextCheck) {
         $script:nextCheck = $now + 3000
-        $current = [PlaybackEndpoint]::Current()
+        $current = Get-AudioEndpoint
         if ($current -ne $script:endpoint) {
             $script:endpoint = $current
             Request-AudioRefresh
@@ -123,59 +202,37 @@ $timer.Add_Tick({
     Step-Media $now
     if ($script:reports.Count -and ($now - $script:reports[0].at) -gt 18000) {
         $script:reports = @()
+        $script:details = ''
         $caption.Invalidate()
     }
-    while ($script:line.IsCompleted) {
-        $raw = $script:line.GetAwaiter().GetResult()
-        if ($null -eq $raw) {
-            $timer.Stop()
-            if (!$script:failed) { $status.Text = '识别已停止，重新打开窗口即可重试' }
-            if ($Test) { $form.Close() }
-            return
-        }
-        $script:line = $process.StandardOutput.ReadLineAsync()
-        if (!$raw.StartsWith('{')) { continue }
-        try {
-            $msg = ConvertFrom-Json -InputObject $raw -ErrorAction Stop
-        } catch {
-            if ($Test) { $script:failed = $true }
-            continue
-        }
-        if ($msg.channels) { $script:count = $msg.channels.Count }
-        if ($msg.device) { $script:device = $msg.device }
-        if ($msg.reconnecting) { $status.Text = '播放设备暂不可用，正在自动重连…' }
-        if ($msg.warning) { $script:warning = $msg.warning }
-        if ($msg.error) {
-            $script:failed = $true
-            $status.Text = '识别失败   ·   Esc 退出'
-            $script:dialogue = @([pscustomobject]@{zh=$msg.error;en=''})
-            $caption.Invalidate()
-        }
-        if ($script:failed) { continue }
-        if ($msg.story_state) { $script:storyState = $msg.story_state }; if ($msg.kind) { Update-SubtitleView $msg }
-        if ($null -ne $msg.signal) {
-            $state = if ($msg.signal) { '有声音，正在匹配' } else { '等待播放声音' }
-            $lang = @('双语','中文','原文')[$script:language]
-            $status.Text = "$state   ·   剧情 $script:storyState   ·   $script:device   ·   $lang $script:zoom%   ·   F11 全屏   L 语言   ± 字号   H 隐藏   R 重连  $script:warning"
-            $form.Text = "SidecarCaptions • 副屏字幕 | $state | 剧情 $script:storyState | 音频包 $($msg.packets) | 匹配 $($msg.matches)"
-        }
+    foreach ($worker in @($script:workers.Values)) { Read-WorkerEvents $worker $now }
+    if (!$Test -and $now -ge $script:nextFooter) {
+        $script:nextFooter = $now + 1000
+        Refresh-Footer $now
     }
+    if ($Test -and $now -gt $script:deadline) { $script:failed=$true; $form.Close() }
 })
 try {
-    $process.Start() | Out-Null
-    $process.StandardInput.AutoFlush = $true
-    $script:line = $process.StandardOutput.ReadLineAsync()
+    $script:deadline=[Environment]::TickCount64+60000
+    if (!$Test -and $games.Count) { Start-LocalWorker save_guard }
+    elseif (!$games.Count) { $script:guardState='仅音频模式' }
+    Start-LocalWorker listen
     $timer.Start()
     if ($Test) { $form.Opacity = 0; $form.ShowInTaskbar = $false }
+    elseif ($script:alwaysFull) { Switch-FullScreen }
     [Windows.Forms.Application]::Run($form)
-    if ($Test) { Write-Output "$script:count $script:device $script:failed $script:warning $($screen.Bounds) $($caption.Text)" }
+    if ($Test) {
+        if ($script:failed -or !$script:count -or !$script:device) { throw "音频测试未通过 $script:warning" }
+        Write-Output "设备已连接   通道 $script:count   音频包 $script:packets   $script:device"
+        if (!$script:packets) { Write-Output '未收到播放数据，静音时可能正常。可播放游戏声音后重测。' }
+    }
 } catch {
     if ($Test) { throw }
     [Windows.Forms.MessageBox]::Show($_.Exception.Message, '副屏字幕') | Out-Null
 } finally {
     $timer.Dispose()
-    if ($process.Id -and !$process.HasExited) { $process.Kill($true) }
-    $process.Dispose()
+    foreach ($worker in @($script:workers.Values)) { Stop-LocalWorker $worker }
+    $menu.Dispose()
     $form.Dispose()
     if (!$Test) { $instance.Dispose() }
 }
